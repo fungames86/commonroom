@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commonroom</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="splash">
+    <img src="/lantern.jpg" alt="">
+    <p id="splash-text">Opening Commonroom…</p>
+  </div>
+
+  <div id="gate" hidden>
+    <img class="lantern" src="/lantern.jpg" alt="A brass lantern on a wooden table">
+    <h1>Commonroom</h1>
+    <p class="lede">Message your people, start a call, and open a game.</p>
+    <form id="gate-form">
+      <label for="name">Your name</label>
+      <input id="name" name="name" maxlength="20" autocomplete="nickname" required>
+      <div id="code-field" hidden>
+        <label for="code-input">Wi-Fi code</label>
+        <input id="code-input" name="code" inputmode="numeric" maxlength="4" autocomplete="off">
+      </div>
+      <div id="local-share" hidden>
+        <p>Share this code with someone on your Wi-Fi.</p>
+        <p id="code-value" class="code"></p>
+        <p id="share-url" class="url"></p>
+        <button id="copy-link" type="button">Copy link</button>
+      </div>
+      <button id="come-in" type="submit">Come in</button>
+      <p id="gate-status" class="status" role="status"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <nav id="rail" aria-label="Places">
+      <button id="rail-home" class="rail-btn active" type="button" title="Home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-8.5Z"/></svg>
+        <span>Home</span>
+      </button>
+      <button id="rail-games" class="rail-btn" type="button" title="Games">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 5 5 4 4 0 0 1-4 4h-1.2l-1.6-2h-6.4l-1.6 2H6a4 4 0 0 1-4-4 5 5 0 0 1 5-5Zm1.2 2.2v1.4H6.8v1.6h1.4V15h1.6v-1.8h1.4v-1.6H9.8V10.2H8.2Z"/></svg>
+        <span>Games</span>
+      </button>
+      <button id="rail-people" class="rail-btn" type="button" title="People">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3Zm6.5 1a2.5 2.5 0 1 0-2.5-2.5 2.5 2.5 0 0 0 2.5 2.5ZM3.5 19c0-2.4 2.2-4 5.5-4s5.5 1.6 5.5 4v1h-11Zm8.2-1c.2-1.5 1.6-2.6 3.6-2.6 2.2 0 3.7 1 4.2 2.6Z"/></svg>
+        <span>People</span>
+      </button>
+    </nav>
+
+    <aside id="channels">
+      <header class="col-head">
+        <strong>Home</strong>
+        <button id="invite" type="button">Invite</button>
+      </header>
+      <div id="invite-pop" class="pop" hidden>
+        <p>Wi-Fi code</p>
+        <p id="invite-code" class="code"></p>
+        <p id="invite-url" class="url"></p>
+        <button id="copy-code" type="button">Copy code</button>
+        <button id="copy-url" type="button">Copy link</button>
+      </div>
+      <p class="col-label">Rooms</p>
+      <div id="channel-list"></div>
+      <form id="new-room-form" hidden>
+        <input id="new-room-name" maxlength="18" placeholder="new-room" aria-label="New room name">
+      </form>
+      <button id="new-room" type="button">New room</button>
+      <button id="sign-out" type="button">Switch name</button>
+    </aside>
+
+    <main>
+      <header id="top">
+        <div>
+          <h1 id="title">general</h1>
+          <p id="topic">Chat with the people in this room.</p>
+        </div>
+      </header>
+      <section id="calldock" hidden>
+        <div id="tiles"></div>
+        <div class="call-controls">
+          <button id="call-mute" type="button" aria-pressed="false">Mute</button>
+          <button id="call-cam" type="button" aria-pressed="false">Camera on</button>
+          <button id="hear" type="button" hidden>Tap to hear</button>
+          <button id="call-leave" type="button">Leave</button>
+        </div>
+      </section>
+      <section id="lobby" hidden>
+        <h2>Hangout</h2>
+        <p>Talk here, or turn the camera on. Headphones keep the call clear.</p>
+        <div class="join-row">
+          <button id="join-voice" type="button">Join with voice</button>
+          <button id="join-video" type="button">Join with video</button>
+        </div>
+        <div id="voice-names"></div>
+      </section>
+      <section id="log" aria-live="polite"></section>
+      <p id="typing" class="typing" aria-live="polite"></p>
+      <form id="composer">
+        <textarea id="composer-text" rows="1" maxlength="1000" placeholder="Message general"></textarea>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </main>
+
+    <aside id="side">
+      <section>
+        <h2>People</h2>
+        <div id="activity-line" hidden>
+          <span id="activity-text"></span>
+          <button id="done-playing" type="button">Done playing</button>
+        </div>
+        <div id="people"></div>
+      </section>
+      <section>
+        <h2>Games</h2>
+        <input id="game-search" type="search" placeholder="Find a game" aria-label="Find a game">
+        <div id="library"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div id="ring" class="banner" hidden role="dialog" aria-modal="true">
+    <p id="ring-text"></p>
+    <div class="banner-actions">
+      <button id="ring-accept" type="button">Accept</button>
+      <button id="ring-no" type="button">Not now</button>
+    </div>
+  </div>
+
+  <div id="ask" class="banner" hidden role="dialog" aria-modal="true">
+    <p id="ask-text"></p>
+    <div class="banner-actions">
+      <button id="ask-open" type="button">Open</button>
+      <button id="ask-no" type="button">Not now</button>
+    </div>
+  </div>
+
+  <div id="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>
