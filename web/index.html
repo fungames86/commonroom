@@ -20,13 +20,8 @@
     <form id="gate-form">
       <label for="name">Your name</label>
       <input id="name" name="name" maxlength="20" autocomplete="nickname" required>
-      <div id="code-field" hidden>
-        <label for="code-input">Wi-Fi code</label>
-        <input id="code-input" name="code" inputmode="numeric" maxlength="4" autocomplete="off">
-      </div>
       <div id="local-share" hidden>
-        <p>Share this code with someone on your Wi-Fi.</p>
-        <p id="code-value" class="code"></p>
+        <p>This link is the only way in. Send it to someone on your Wi-Fi.</p>
         <p id="share-url" class="url"></p>
         <button id="copy-link" type="button">Copy link</button>
       </div>
@@ -57,10 +52,8 @@
         <button id="invite" type="button">Invite</button>
       </header>
       <div id="invite-pop" class="pop" hidden>
-        <p>Wi-Fi code</p>
-        <p id="invite-code" class="code"></p>
+        <p>This link is the only way in.</p>
         <p id="invite-url" class="url"></p>
-        <button id="copy-code" type="button">Copy code</button>
         <button id="copy-url" type="button">Copy link</button>
       </div>
       <p class="col-label">Rooms</p>

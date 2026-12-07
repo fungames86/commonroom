@@ -6,7 +6,6 @@ const $ = (id) => document.getElementById(id);
 const state = {
   info: null,
   me: null,
-  code: "",
   members: [],
   channels: [],
   messages: {},
@@ -101,7 +100,7 @@ async function copyText(text) {
     await navigator.clipboard.writeText(text);
     toast("Copied.");
   } catch (err) {
-    toast("Select the code and copy it.");
+    toast("Select the link and copy it.");
   }
 }
 
@@ -137,13 +136,9 @@ function showGate(status) {
   $("splash").hidden = true;
   $("app").hidden = true;
   $("gate").hidden = false;
-  const remote = !state.info || state.info.needsCode;
-  $("code-field").hidden = !remote;
-  $("local-share").hidden = remote;
-  if (!remote) {
-    $("code-value").textContent = state.info.code || "";
-    $("share-url").textContent = state.info.url || "";
-  }
+  const host = !!(state.info && state.info.local);
+  $("local-share").hidden = !host;
+  if (host) $("share-url").textContent = state.info.url || "";
   $("gate-status").textContent = status || "";
   $("name").focus();
 }
@@ -250,7 +245,7 @@ function renderPeople() {
   if (!state.members.length) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "Just you for now. Share the code so someone can join.";
+    empty.textContent = "Just you for now. Share an invite link so someone can join.";
     box.append(empty);
     return;
   }
@@ -523,7 +518,9 @@ function renderAll() {
   renderGames();
   renderMessages(true);
   renderCall();
-  $("invite-code").textContent = state.code || "";
+  const host = !!(state.me && state.me.local);
+  $("invite").hidden = !host;
+  if (!host) $("invite-pop").hidden = true;
   $("invite-url").textContent = (state.info && state.info.url) || "";
 }
 
@@ -822,7 +819,6 @@ function onChat(message) {
 function handle(message) {
   if (message.type === "welcome") {
     state.me = message.you;
-    state.code = message.code || state.code;
     state.channels = message.channels || [];
     state.messages = message.messages || {};
     state.dms = message.dms || [];
@@ -837,12 +833,6 @@ function handle(message) {
     if (!state.channels.some((item) => item.id === state.active)) state.active = "general";
     setActive(state.active);
     renderAll();
-    return;
-  }
-  if (message.type === "error" && message.error === "code") {
-    state.allowReconnect = false;
-    localStorage.removeItem("commonroom-code");
-    showGate("That code is not right.");
     return;
   }
   if (message.type === "replaced") {
@@ -925,7 +915,6 @@ function connect() {
       type: "hello",
       name: localStorage.getItem("commonroom-name") || "Friend",
       userId: userId(),
-      code: state.code || localStorage.getItem("commonroom-code") || "",
     });
   };
   ws.onmessage = (event) => {
@@ -947,6 +936,10 @@ function connect() {
 async function boot() {
   try {
     const response = await fetch("/api/info");
+    if (!response.ok) {
+      $("splash-text").textContent = "You need an invite link to join.";
+      return;
+    }
     state.info = await response.json();
   } catch (err) {
     $("splash-text").textContent = "Commonroom could not start. Quit the app and open it again.";
@@ -954,9 +947,7 @@ async function boot() {
   }
   const savedName = localStorage.getItem("commonroom-name") || "";
   $("name").value = savedName;
-  const savedCode = localStorage.getItem("commonroom-code") || "";
-  if (savedName && (state.info.local || savedCode)) {
-    state.code = state.info.local ? state.info.code : savedCode;
+  if (savedName) {
     $("splash-text").textContent = "Coming in…";
     connect();
     return;
@@ -970,26 +961,14 @@ $("gate-form").addEventListener("submit", (event) => {
   if (!name) return;
   localStorage.setItem("commonroom-name", name);
   userId();
-  if (state.info && state.info.needsCode) {
-    const code = $("code-input").value.trim();
-    if (!/^\d{4}$/.test(code)) {
-      $("gate-status").textContent = "Type the 4-digit code.";
-      return;
-    }
-    state.code = code;
-    localStorage.setItem("commonroom-code", code);
-  } else {
-    state.code = state.info.code;
-  }
   $("gate").hidden = true;
   $("splash").hidden = false;
   $("splash-text").textContent = "Coming in…";
   connect();
 });
 
-$("copy-link").addEventListener("click", () => copyText(state.info.url || ""));
+$("copy-link").addEventListener("click", () => copyText((state.info && state.info.url) || ""));
 $("copy-url").addEventListener("click", () => copyText((state.info && state.info.url) || ""));
-$("copy-code").addEventListener("click", () => copyText(state.code || ""));
 $("invite").addEventListener("click", () => {
   $("invite-pop").hidden = !$("invite-pop").hidden;
 });

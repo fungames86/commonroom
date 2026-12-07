@@ -23,6 +23,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -400,7 +401,9 @@ class Hub:
                 store = {}
         else:
             store = {}
-        store.setdefault("code", f"{secrets.randbelow(9000) + 1000}")
+        invite = str(store.get("invite") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", invite):
+            store["invite"] = secrets.token_urlsafe(18)
         store.setdefault(
             "channels",
             [
@@ -587,7 +590,6 @@ class Hub:
             {
                 "type": "welcome",
                 "you": {"id": client.user_id, "name": client.name, "local": client.local},
-                "code": self.store["code"],
                 "channels": self.text_channels(),
                 "messages": {
                     channel["id"]: self.history(channel["id"])
@@ -644,9 +646,6 @@ class Hub:
             except json.JSONDecodeError:
                 return
             if hello.get("type") != "hello":
-                return
-            if not treated_local and str(hello.get("code") or "") != str(self.store["code"]):
-                await ws_send(writer, json.dumps({"type": "error", "error": "code"}))
                 return
             await self.register(client, hello)
             while not client.dropped:
@@ -1039,6 +1038,44 @@ class Hub:
         client.activity = text
         await self.broadcast_presence()
 
+    def invite_url(self) -> str:
+        return f"https://{lan_ip()}:{self.port}/join/{self.store['invite']}"
+
+
+def same_secret(left: str, right: str) -> bool:
+    if not left or len(left) != len(right):
+        return False
+    return secrets.compare_digest(left, right)
+
+
+def cookie_value(headers: dict, name: str) -> str:
+    for part in headers.get("cookie", "").split(";"):
+        piece = part.strip()
+        prefix = name + "="
+        if piece.startswith(prefix):
+            return piece[len(prefix):]
+    return ""
+
+
+def host_here(hub: Hub, local: bool) -> bool:
+    return local and not hub.loopback_is_remote
+
+
+def invite_ok(hub: Hub, headers: dict) -> bool:
+    return same_secret(cookie_value(headers, "commonroom_invite"), str(hub.store["invite"]))
+
+
+def admitted(hub: Hub, local: bool, headers: dict) -> bool:
+    return host_here(hub, local) or invite_ok(hub, headers)
+
+
+LOCKED_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Commonroom</title>
+<style>body{background:#14110e;color:#f6efe6;font-family:"Avenir Next",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;margin:0;padding:24px;}main{max-width:28rem;}p{line-height:1.4;}</style>
+</head><body><main><h1>Commonroom</h1><p>You need an invite link to join.</p>
+<p>Ask the person who opened Commonroom on their Mac to send you their link.</p></main></body></html>
+"""
+
 
 def static_file(web: Path, url_path: str) -> Path | None:
     if url_path == "/":
@@ -1069,18 +1106,32 @@ CONTENT_TYPES = {
 }
 
 
-async def http_response(writer: asyncio.StreamWriter, status: str, body: bytes, content_type: str) -> None:
-    head = (
-        f"HTTP/1.1 {status}\r\n"
-        f"Content-Type: {content_type}\r\n"
-        f"Content-Length: {len(body)}\r\n"
-        "Cache-Control: no-store\r\n"
-        "X-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'\r\n"
-        "Connection: close\r\n\r\n"
-    )
-    writer.write(head.encode() + body)
+async def http_response(
+    writer: asyncio.StreamWriter,
+    status: str,
+    body: bytes,
+    content_type: str,
+    extra: list[str] | None = None,
+) -> None:
+    lines = [
+        f"HTTP/1.1 {status}",
+        f"Content-Type: {content_type}",
+        f"Content-Length: {len(body)}",
+        "Cache-Control: no-store",
+        "X-Content-Type-Options: nosniff",
+        "Content-Security-Policy: default-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'",
+    ]
+    if extra:
+        lines.extend(extra)
+    lines.append("Connection: close")
+    lines.append("")
+    lines.append("")
+    writer.write("\r\n".join(lines).encode() + body)
     await writer.drain()
+
+
+async def locked_page(writer: asyncio.StreamWriter) -> None:
+    await http_response(writer, "200 OK", LOCKED_PAGE.encode(), "text/html; charset=utf-8")
 
 
 def is_local(writer: asyncio.StreamWriter) -> bool:
@@ -1090,18 +1141,45 @@ def is_local(writer: asyncio.StreamWriter) -> bool:
     return peer[0] in {"127.0.0.1", "::1"}
 
 
+async def serve_join(hub: Hub, writer: asyncio.StreamWriter, path: str) -> None:
+    token = urllib.parse.unquote(path.removeprefix("/join/"))
+    if "/" in token or not same_secret(token, str(hub.store["invite"])):
+        await locked_page(writer)
+        return
+    cookie = (
+        "commonroom_invite="
+        + str(hub.store["invite"])
+        + "; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=31536000"
+    )
+    await http_response(
+        writer,
+        "302 Found",
+        b"Moved",
+        "text/plain; charset=utf-8",
+        extra=["Location: /", "Set-Cookie: " + cookie],
+    )
+
+
 async def serve_http(hub: Hub, web: Path, writer: asyncio.StreamWriter, head: dict, local: bool) -> None:
     path = head["path"]
+    if path.startswith("/join/"):
+        await serve_join(hub, writer, path)
+        return
+    if not admitted(hub, local, head["headers"]):
+        if path == "/" or path.endswith(".html"):
+            await locked_page(writer)
+        else:
+            await http_response(writer, "403 Forbidden", b"Invite required", "text/plain")
+        return
     if path == "/api/info":
-        share_ip = lan_ip()
         payload = {
-            "local": local and not hub.loopback_is_remote,
-            "needsCode": (not local) or hub.loopback_is_remote,
+            "local": host_here(hub, local),
             "name": "Commonroom",
-            "url": f"https://{share_ip}:{hub.port}",
         }
-        if local and not hub.loopback_is_remote:
-            payload["code"] = hub.store["code"]
+        if host_here(hub, local):
+            link = hub.invite_url()
+            payload["url"] = link
+            payload["inviteUrl"] = link
         await http_response(
             writer,
             "200 OK",
@@ -1147,6 +1225,9 @@ async def handle_connection(
         local = is_local(writer)
         upgrade = head["headers"].get("upgrade", "")
         if head["path"] == "/ws" and upgrade.lower() == "websocket":
+            if not admitted(hub, local, head["headers"]):
+                await http_response(writer, "403 Forbidden", b"Invite required", "text/plain")
+                return
             key = head["headers"].get("sec-websocket-key", "")
             if not key:
                 return
@@ -1251,7 +1332,7 @@ async def serve(hub: Hub, web: Path, cert: Path, key: Path) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Commonroom local server")
     parser.add_argument("--root", required=True, help="Folder that contains web/")
-    parser.add_argument("--data", required=True, help="Where chats and the join code are saved")
+    parser.add_argument("--data", required=True, help="Where chats and the invite link are saved")
     parser.add_argument("--port", type=int, default=8734)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--apps", action="append", default=[])

@@ -124,7 +124,7 @@ input, textarea {
   overflow-wrap: anywhere;
 }
 
-#copy-link, #copy-code, #copy-url, #new-room, #sign-out, #invite,
+#copy-link, #copy-url, #new-room, #sign-out, #invite,
 #join-video, #call-mute, #call-cam, #hear, #ring-no, #ask-no, #done-playing,
 .mini {
   background: var(--panel-2);

@@ -97,12 +97,13 @@ class Server:
 
 
 class WS:
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, cookie: str = "") -> None:
         raw = socket.create_connection(("127.0.0.1", port), timeout=5)
         context = ssl._create_unverified_context()
         self.sock = context.wrap_socket(raw, server_hostname="localhost")
         self.sock.settimeout(5)
         key = "dGhlIHNhbXBsZSBub25jZQ=="
+        extra = f"Cookie: {cookie}\r\n" if cookie else ""
         self.sock.sendall(
             (
                 "GET /ws HTTP/1.1\r\n"
@@ -110,7 +111,8 @@ class WS:
                 "Upgrade: websocket\r\n"
                 "Connection: Upgrade\r\n"
                 f"Sec-WebSocket-Key: {key}\r\n"
-                "Sec-WebSocket-Version: 13\r\n\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                f"{extra}\r\n"
             ).encode()
         )
         data = b""
@@ -175,17 +177,37 @@ class WS:
             pass
 
 
-def fetch(url: str) -> tuple[int, bytes]:
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch(url: str, cookie: str = "") -> tuple[int, bytes, dict]:
     context = ssl._create_unverified_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=context),
+        NoRedirect(),
+    )
+    request = urllib.request.Request(url)
+    if cookie:
+        request.add_header("Cookie", cookie)
     try:
-        with urllib.request.urlopen(url, context=context, timeout=5) as response:
-            return response.status, response.read()
+        with opener.open(request, timeout=5) as response:
+            return response.status, response.read(), dict(response.headers)
     except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        return error.code, error.read(), dict(error.headers)
 
 
-def hello(ws: WS, name: str, user: str, code: str = "") -> dict:
-    ws.send({"type": "hello", "name": name, "userId": user, "code": code})
+def header(headers: dict, name: str) -> str:
+    want = name.lower()
+    for key, value in headers.items():
+        if key.lower() == want:
+            return value
+    return ""
+
+
+def hello(ws: WS, name: str, user: str) -> dict:
+    ws.send({"type": "hello", "name": name, "userId": user})
     return ws.until("welcome")
 
 
@@ -196,25 +218,31 @@ def test_pages() -> None:
         raise AssertionError("app.js should build the page with text, not innerHTML")
     if "stun:" in js:
         raise AssertionError("calls should stay on the Wi-Fi")
+    if 'id="code-input"' in html or "commonroom-code" in js:
+        raise AssertionError("the typeable code should be gone")
     for needed in ("Come in", "Join with voice", "Join with video", "id=\"library\"", "id=\"log\""):
         if needed not in html:
             raise AssertionError(f"page is missing {needed}")
 
 
 def test_room(server: Server) -> None:
-    status, info = fetch(server.url + "/api/info")
+    status, info, _headers = fetch(server.url + "/api/info")
     if status != 200:
         raise AssertionError(info)
     payload = json.loads(info)
-    if not payload["local"] or payload["code"] != json.loads((server.data / "state.json").read_text())["code"]:
+    state = json.loads((server.data / "state.json").read_text())
+    invite = state["invite"]
+    if not payload["local"] or "code" in payload or payload.get("url") != payload.get("inviteUrl"):
         raise AssertionError(payload)
-    status, page = fetch(server.url + "/")
-    if status != 200 or b"Commonroom" not in page:
+    if not payload["url"].endswith("/join/" + invite):
+        raise AssertionError(payload)
+    status, page, _headers = fetch(server.url + "/")
+    if status != 200 or b"Come in" not in page:
         raise AssertionError("home page missing")
-    status, blocked = fetch(server.url + "/../server/commonroom.py")
+    status, blocked, _headers = fetch(server.url + "/../server/commonroom.py")
     if status != 404:
         raise AssertionError("path escape was served")
-    status, style = fetch(server.url + "/style.css")
+    status, style, _headers = fetch(server.url + "/style.css")
     if status != 200 or b"--amber" not in style:
         raise AssertionError("css missing")
 
@@ -222,6 +250,8 @@ def test_room(server: Server) -> None:
     sam = WS(server.port)
     try:
         welcome = hello(eli, "Eli", "user-eli-1111")
+        if "code" in welcome:
+            raise AssertionError("welcome leaked the old code")
         names = [game["name"] for game in welcome["games"]]
         if names != ["Fake Town", "Epic Games Launcher"]:
             raise AssertionError(names)
@@ -329,26 +359,50 @@ def test_room(server: Server) -> None:
         sam.close()
 
 
-def test_code(server: Server) -> None:
-    status, raw = fetch(server.url + "/api/info")
+def test_invite(server: Server) -> None:
+    status, page, _headers = fetch(server.url + "/")
+    if status != 200 or b"invite link" not in page.lower() or b"Come in" in page:
+        raise AssertionError((status, page[:180]))
+    for path in ("/api/info", "/app.js", "/style.css", "/icon/aaaaaaaaaaaaaaaa.png"):
+        status, _body, _headers = fetch(server.url + path)
+        if status != 403:
+            raise AssertionError((path, status))
+    try:
+        WS(server.port)
+        raise AssertionError("websocket opened without an invite")
+    except AssertionError as err:
+        if "101" in str(err):
+            raise
+    invite = json.loads((server.data / "state.json").read_text())["invite"]
+    status, wrong_page, _headers = fetch(server.url + "/join/not-the-invite")
+    if status != 200 or b"invite link" not in wrong_page.lower():
+        raise AssertionError((status, wrong_page[:180]))
+    same_length = "a" * len(invite)
+    if same_length == invite:
+        same_length = "b" * len(invite)
+    status, _body, _headers = fetch(server.url + "/join/" + same_length)
+    if status != 200 or b"invite link" not in _body.lower():
+        raise AssertionError("a guessed token was accepted")
+    encoded = f"%{ord(invite[0]):02X}{invite[1:]}"
+    status, _body, headers = fetch(server.url + "/join/" + encoded)
+    if status != 302 or header(headers, "Location") != "/":
+        raise AssertionError((status, headers))
+    cookie = header(headers, "Set-Cookie")
+    if f"commonroom_invite={invite}" not in cookie or "HttpOnly" not in cookie:
+        raise AssertionError(cookie)
+    sent = f"commonroom_invite={invite}"
+    status, home, _headers = fetch(server.url + "/", cookie=sent)
+    if status != 200 or b"Come in" not in home:
+        raise AssertionError("invite cookie did not open the room")
+    status, raw, _headers = fetch(server.url + "/api/info", cookie=sent)
     info = json.loads(raw)
-    if status != 200 or info.get("local") or "code" in info:
+    if status != 200 or info.get("local") or invite in json.dumps(info) or "code" in info:
         raise AssertionError(info)
-    code = json.loads((server.data / "state.json").read_text())["code"]
-    guest = WS(server.port)
+    guest = WS(server.port, cookie=sent)
     try:
-        guest.send({"type": "hello", "name": "Guest", "userId": "user-guest-44", "code": "0000"})
-        error = guest.until("error")
-        if error["error"] != "code":
-            raise AssertionError(error)
-    finally:
-        guest.close()
-    time.sleep(0.2)
-    guest = WS(server.port)
-    try:
-        welcome = hello(guest, "Guest", "user-guest-44", code)
-        if welcome["you"]["local"]:
-            raise AssertionError("a code guest must not open games directly")
+        welcome = hello(guest, "Guest", "user-guest-44")
+        if welcome["you"]["local"] or "code" in welcome:
+            raise AssertionError("a link guest must not open games directly")
         game_id = next(game["id"] for game in welcome["games"] if game["name"] == "Fake Town")
         guest.send({"type": "launch", "gameId": game_id})
         note = guest.until("toast")
@@ -401,7 +455,7 @@ def main() -> None:
         with Server(apps, folder / "data") as server:
             test_room(server)
         with Server(apps, folder / "remote", remote=True) as server:
-            test_code(server)
+            test_invite(server)
     test_persistence()
     print("Commonroom checks passed")
 

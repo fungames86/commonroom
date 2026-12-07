@@ -19,9 +19,9 @@ The first time, the Mac may ask if **python3** can accept incoming connections. 
 
 ## Come in
 
-Type your name and choose **Come in**. The app shows a 4-digit Wi-Fi code.
+Type your name and choose **Come in**. Then choose **Invite** and copy the link.
 
-Someone else on the same Wi-Fi opens the invite link, accepts the certificate warning once, and types that code.
+That link is the only way in. Someone else on the same Wi-Fi opens it and accepts the certificate warning once. Opening the plain address, without the link, stays locked.
 
 In Safari the warning looks like this: Show Details, then visit this website.
 
@@ -37,4 +37,4 @@ Messages are saved on this Mac in `~/Library/Application Support/Commonroom`. Ca
 
 ## Try a call on this Mac
 
-Open Commonroom, then open the invite link in Safari, pick a second name, and type the code. Call that name from the People list. Allow the microphone when the Mac asks.
+Open Commonroom, copy the invite link, then open that link in Safari and pick a second name. Call that name from the People list. Allow the microphone when the Mac asks.
